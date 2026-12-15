@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quran Recitation PoC - Al-Fatiha</title>
+<style>
+  :root{--ok:#1a7f37;--bad:#c62828;--warn:#b26a00;--blue:#1f5fbf;--bg:#f7f5ef;--card:#fff;--ink:#1d1d1f;--muted:#666}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,"Noto Sans Bengali","Segoe UI",sans-serif;background:var(--bg);color:var(--ink);padding:16px;max-width:720px;margin-inline:auto}
+  h1{font-size:20px;margin:4px 0 6px}
+  .note{font-size:13px;color:var(--muted);margin-bottom:14px;line-height:1.5}
+  .ayah{background:var(--card);border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .num{font-size:12px;color:var(--muted)}
+  .arabic{font-family:"Amiri","Scheherazade New","Noto Naskh Arabic",serif;font-size:28px;line-height:2.1;direction:rtl;text-align:right;margin:6px 0}
+  .bn{font-size:15px;color:var(--muted);margin-bottom:10px;line-height:1.6}
+  .btns{display:flex;gap:8px;flex-wrap:wrap}
+  button{font:inherit;padding:9px 14px;border-radius:10px;border:1px solid #ccc;background:#fff;cursor:pointer}
+  button.rec{background:var(--blue);color:#fff;border-color:var(--blue)}
+  button.rec.on{background:var(--bad);border-color:var(--bad)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .result{margin-top:12px;border-top:1px dashed #ddd;padding-top:10px}
+  .score{font-size:18px;font-weight:600;margin-bottom:6px}
+  .heard{font-size:13px;color:var(--muted);margin-bottom:6px}
+  .words{direction:rtl;font-family:"Amiri","Noto Naskh Arabic",serif;font-size:24px;line-height:2.2;text-align:right;margin:6px 0}
+  .w{display:inline-block;margin:0 4px;vertical-align:top;text-align:center}
+  .w.ok{color:var(--ok)}
+  .w.sub{color:var(--bad);text-decoration:underline wavy}
+  .w.del{color:var(--bad);text-decoration:line-through}
+  .w.ins{color:var(--warn)}
+  .said{display:block;font-family:system-ui,sans-serif;font-size:11px;color:var(--muted);text-decoration:none}
+  ul.fb{padding-left:18px;margin:6px 0;font-size:14px;line-height:1.6}
+  ul.fb li{margin-bottom:8px}
+  .hint{color:var(--blue)}
+  .tip{font-size:13px;color:var(--muted);margin-top:6px}
+</style>
+</head>
+<body>
+
+<h1>কুরআন রেসিটেশন - PoC (সূরা আল-ফাতিহা)</h1>
+<div class="note">
+  শোনার জন্য 🔊 বা 🐢 চাপুন, তারপর 🎙 চেপে পড়ুন। Chrome-এ মাইক্রোফোন অনুমতি দিন। মাইক কাজ করতে HTTPS-এ খুলতে হবে (যেমন GitHub Pages), অথবা শুধু localhost-এ।
+</div>
+
+<div id="list"></div>
+
+<!-- ENGINE: শব্দ মেলানো ও ভুল চিহ্নিত করার লজিক। এখানে কোনো DOM নেই, তাই আলাদাভাবে টেস্ট করা যায়। -->
+<script id="engine">
+const DIACRITICS_RE = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
+
+// হরকত, টাটওয়িল বাদ; একই রকম লেখা অক্ষর একই করা (speech output প্রায়ই এগুলো আলাদা লেখে)
+function normalizeArabic(s){
+  return String(s)
+    .replace(DIACRITICS_RE, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[^\u0621-\u064A\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toWords(s){ return normalizeArabic(s).split(' ').filter(Boolean); }
+
+// যে অক্ষর-জোড়া উচ্চারণে সবচেয়ে বেশি গুলিয়ে যায় (শিক্ষানবিশদের জন্য)
+const HINTS = {
+  'حه': 'ح (হালকা "হ") গলার মাঝখান থেকে বাতাস ঘষে বের হয়। ه শুধু গলার গভীর থেকে হালকা শ্বাসে।',
+  'عء': 'ع গলার গভীর থেকে স্বর দিয়ে বলতে হয়। ء (হামজা) শ্বাস আটকে হঠাৎ ছেড়ে দেওয়া।',
+  'صس': 'ص মোটা ও চাপা, জিহ্বা তালুর দিকে উঠে যায়। س পাতলা "স"।',
+  'ضد': 'ض জিহ্বার এক পাশ দিয়ে জোর দিয়ে ভারী "দ"। د জিহ্বার ডগা দিয়ে হালকা "দ"।',
+  'طت': 'ط জিহ্বা উপরে তুলে ভারী "ত"। ت জিহ্বার ডগা দিয়ে হালকা "ত"।',
+  'ظز': 'ظ জিহ্বার ডগা দাঁতের মাঝে রেখে ভারী উচ্চারণ। ز হালকা "জ"।',
+  'ذز': 'ذ জিহ্বার ডগা দাঁতের মাঝে রেখে "থ" (this-এর th)। ز হালকা "জ"।',
+  'ذد': 'ذ জিহ্বার ডগা দাঁতের মাঝে রেখে "থ" (this-এর th)। د জিহ্বার ডগা দিয়ে "দ"।',
+  'قك': 'ق জিহ্বার গোড়া দিয়ে গলার কাছে আটকে বলতে হয়। ك সামনের জিহ্বায় হালকা "ক"।',
+  'ثس': 'ث জিহ্বার ডগা দাঁতের মাঝে রেখে "থ" (think-এর th)। س সাধারণ "স"।'
+};
+
+function hintFor(a, b){
+  const len = Math.min(a.length, b.length);
+  for(let k = 0; k < len; k++){
+    if(a[k] !== b[k]){
+      return HINTS[a[k] + b[k]] || HINTS[b[k] + a[k]] || null;
+    }
+  }
+  return null;
+}
+
+// শব্দ-স্তরের alignment (Levenshtein). ফলাফল: ok / sub / del / ins
+function align(ref, said){
+  const n = ref.length, m = said.length;
+  const d = [];
+  for(let i = 0; i <= n; i++) d.push(new Array(m + 1).fill(0));
+  for(let i = 0; i <= n; i++) d[i][0] = i;
+  for(let j = 0; j <= m; j++) d[0][j] = j;
+  for(let i = 1; i <= n; i++){
+    for(let j = 1; j <= m; j++){
+      const c = ref[i - 1] === said[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j - 1] + c, d[i - 1][j] + 1, d[i][j - 1] + 1);
+    }
+  }
+  const ops = [];
+  let i = n, j = m;
+  while(i > 0 || j > 0){
+    const c = (i > 0 && j > 0 && ref[i - 1] === said[j - 1]) ? 0 : 1;
+    if(i > 0 && j > 0 && d[i][j] === d[i - 1][j - 1] + c){
+      ops.push(c === 0
+        ? { t: 'ok', ref: ref[i - 1], said: said[j - 1] }
+        : { t: 'sub', ref: ref[i - 1], said: said[j - 1] });
+      i--; j--;
+    } else if(i > 0 && d[i][j] === d[i - 1][j] + 1){
+      ops.push({ t: 'del', ref: ref[i - 1] });
+      i--;
+    } else {
+      ops.push({ t: 'ins', said: said[j - 1] });
+      j--;
+    }
+  }
+  return ops.reverse();
+}
+
+function feedbackFor(ops){
+  const out = [];
+  for(const o of ops){
+    if(o.t === 'sub'){
+      out.push({ text: `"${o.ref}" বলার কথা ছিল, আপনি বলেছেন "${o.said}"`, hint: hintFor(o.ref, o.said) });
+    } else if(o.t === 'del'){
+      out.push({ text: `"${o.ref}" শব্দটি বাদ পড়েছে`, hint: null });
+    } else if(o.t === 'ins'){
+      out.push({ text: `"${o.said}" শব্দটি অতিরিক্ত বলা হয়েছে`, hint: null });
+    }
+  }
+  return out;
+}
+
+// speech recognizer একাধিক সম্ভাব্য লেখা দেয়; সবচেয়ে ভালোটা নিই
+function evaluateAyah(refText, transcripts){
+  const ref = toWords(refText);
+  let best = null;
+  for(const t of transcripts){
+    const said = toWords(t);
+    const ops = align(ref, said);
+    const ok = ops.filter(o => o.t === 'ok').length;
+    const score = ref.length ? Math.round(100 * ok / ref.length) : 0;
+    if(!best || score > best.score) best = { score, ops, transcript: t };
+  }
+  if(!best) best = { score: 0, ops: ref.map(r => ({ t: 'del', ref: r })), transcript: '' };
+  best.feedback = feedbackFor(best.ops);
+  best.passed = best.score >= 80;
+  return best;
+}
+</script>
+
+<!-- UI -->
+<script>
+const SURAH = {
+  folder: 'Alafasy_128kbps',
+  ayat: [
+    { n: 1, ar: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', bn: 'পরম করুণাময়, অসীম দয়ালু আল্লাহর নামে শুরু করছি।' },
+    { n: 2, ar: 'الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ', bn: 'সমস্ত প্রশংসা আল্লাহর, যিনি সকল সৃষ্টিজগতের প্রতিপালক।' },
+    { n: 3, ar: 'الرَّحْمَٰنِ الرَّحِيمِ', bn: 'যিনি পরম করুণাময়, অসীম দয়ালু।' },
+    { n: 4, ar: 'مَالِكِ يَوْمِ الدِّينِ', bn: 'যিনি বিচার দিবসের মালিক।' },
+    { n: 5, ar: 'إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ', bn: 'আমরা শুধু আপনারই ইবাদত করি, আর শুধু আপনারই কাছে সাহায্য চাই।' },
+    { n: 6, ar: 'اهْدِنَا الصِّرَاطَ الْمُسْتَقِيمَ', bn: 'আমাদের সরল পথ দেখান।' },
+    { n: 7, ar: 'صِرَاطَ الَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ الْمَغْضُوبِ عَلَيْهِمْ وَلَا الضَّالِّينَ', bn: 'তাদের পথ, যাদের উপর আপনি অনুগ্রহ করেছেন; যারা ক্রোধে পতিত হয়নি এবং যারা পথভ্রষ্ট হয়নি।' }
+  ]
+};
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let currentAudio = null;
+
+function audioUrl(n){
+  return `https://everyayah.com/data/${SURAH.folder}/001${String(n).padStart(3, '0')}.mp3`;
+}
+
+function play(n, rate){
+  if(currentAudio) currentAudio.pause();
+  currentAudio = new Audio(audioUrl(n));
+  currentAudio.playbackRate = rate;
+  currentAudio.play().catch(() => {});
+}
+
+function el(tag, cls, text){
+  const e = document.createElement(tag);
+  if(cls) e.className = cls;
+  if(text != null) e.textContent = text;
+  return e;
+}
+
+function recordAyah(a, btn, box){
+  const rec = new SR();
+  rec.lang = 'ar-SA';
+  rec.interimResults = false;
+  rec.maxAlternatives = 3;
+  rec.continuous = false;
+  btn.classList.add('on');
+  btn.textContent = '⏹ শুনছি...';
+  rec.onresult = e => {
+    const alts = Array.from(e.results[0]).map(x => x.transcript);
+    renderResult(box, evaluateAyah(a.ar, alts));
+  };
+  rec.onerror = e => {
+    const msg = {
+      'not-allowed': 'মাইক অনুমতি পাওয়া যায়নি। Chrome-এ সাইটের মাইক অনুমতি দিন, এবং পেজটি HTTPS-এ খুলুন (ফাইল ম্যানেজার থেকে সরাসরি খুললে কাজ করবে না)।',
+      'service-not-allowed': 'মাইক অনুমতি পাওয়া যায়নি। HTTPS-এ খুলে আবার চেষ্টা করুন।',
+      'network': 'ভয়েস সার্ভিসে ইন্টারনেট সংযোগ লাগে। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।',
+      'no-speech': 'কিছু শোনা যায়নি। একটু জোরে ও স্পষ্ট করে পড়ুন।',
+      'audio-capture': 'মাইক্রোফোন পাওয়া যায়নি।'
+    }[e.error] || ('ভয়েস ধরা যায়নি (' + e.error + '). আবার চেষ্টা করুন।');
+    box.textContent = msg;
+  };
+  rec.onend = () => {
+    btn.classList.remove('on');
+    btn.textContent = '🎙 আবার পড়ুন';
+  };
+  rec.start();
+}
+
+function renderResult(box, r){
+  box.textContent = '';
+  box.appendChild(el('div', 'score', `স্কোর: ${r.score}% ${r.passed ? '✅ পাস' : '❌ আরেকবার চেষ্টা করুন'}`));
+  box.appendChild(el('div', 'heard', 'আপনি বলেছেন: ' + (r.transcript || '(কিছু শোনা যায়নি)')));
+
+  const wrap = el('div', 'words');
+  r.ops.forEach(o => {
+    let s;
+    if(o.t === 'ins'){
+      s = el('span', 'w ins', o.said);
+    } else {
+      s = el('span', 'w ' + o.t, o.ref);
+      if(o.t === 'sub') s.appendChild(el('span', 'said', o.said));
+    }
+    wrap.appendChild(s);
+  });
+  box.appendChild(wrap);
+
+  const fb = el('ul', 'fb');
+  if(r.feedback.length === 0){
+    fb.appendChild(el('li', '', 'সব শব্দ মিলেছে। তবে এই চেক শুধু শব্দ যাচাই করে; মাদ, গুন্নাহ, কলকলার মতো তাজবীদ এখনো যাচাই হয় না।'));
+  }
+  r.feedback.forEach(f => {
+    const li = el('li', '', f.text);
+    if(f.hint){
+      li.appendChild(document.createElement('br'));
+      li.appendChild(el('span', 'hint', '💡 ' + f.hint));
+    }
+    fb.appendChild(li);
+  });
+  box.appendChild(fb);
+
+  if(!r.passed){
+    box.appendChild(el('div', 'tip', 'প্রথমে 🐢 ধীরে শুনুন, তারপর আবার পড়ুন। ভুল শব্দটিতে বিশেষ খেয়াল রাখুন।'));
+  }
+}
+
+const list = document.getElementById('list');
+SURAH.ayat.forEach(a => {
+  const card = el('div', 'ayah');
+  const btns = el('div', 'btns');
+  const listen = el('button', '', '🔊 শুনুন');
+  listen.onclick = () => play(a.n, 1);
+  const slow = el('button', '', '🐢 ধীরে');
+  slow.onclick = () => play(a.n, 0.6);
+  const rec = el('button', 'rec', '🎙 পড়ুন');
+  const box = el('div', 'result');
+  if(!SR){
+    rec.disabled = true;
+    box.textContent = 'এই ব্রাউজারে ভয়েস-চেক নেই। Android-এ Chrome দিয়ে খুলুন।';
+  } else {
+    rec.onclick = () => recordAyah(a, rec, box);
+  }
+  btns.append(listen, slow, rec);
+  card.append(el('div', 'num', `আয়াত ${a.n}`), el('div', 'arabic', a.ar), el('div', 'bn', a.bn), btns, box);
+  list.appendChild(card);
+});
+</script>
+
+</body>
+</html>
